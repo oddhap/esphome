@@ -1,5 +1,10 @@
 #include "st7789v.h"
 #include "esphome/core/log.h"
+#include "esphome/core/macros.h"
+#include "esphome/core/version.h"
+
+#include <algorithm>
+#include <cstring>
 
 namespace esphome {
 namespace st7789v {
@@ -116,7 +121,7 @@ void ST7789V::setup() {
   this->write_command_(ST7789_INVON);
 
   // Clear display - ensures we do not see garbage at power-on
-  this->draw_filled_rect_(0, 0, this->get_width_internal(), this->get_height_internal(), 0x0000);
+  this->draw_filled_rect_(0, 0, this->get_width_internal() - 1, this->get_height_internal() - 1, 0x0000);
 
   delay(120);  // NOLINT
 
@@ -132,6 +137,11 @@ void ST7789V::setup() {
   } else {
     ESP_LOGD(TAG,"Init display buffer allocation");
     this->init_internal_(this->get_buffer_length_());
+    if (this->buffer_ == nullptr) {
+      ESP_LOGE(TAG, "Could not allocate display buffer, consider no_disp_buffer");
+      this->mark_failed();
+      return;
+    }
     memset(this->buffer_, 0x00, this->get_buffer_length_());
   }
 }
@@ -160,6 +170,8 @@ float ST7789V::get_setup_priority() const { return setup_priority::PROCESSOR; }
 
 
 void ST7789V::update() {
+  if (this->is_failed())
+    return;
   if (this->no_disp_buffer_) {
     if (this->writer_local_.has_value())
       (*this->writer_local_)(*this);
@@ -178,9 +190,9 @@ void ST7789V::update() {
 void ST7789V::set_model_str(const char *model_str) { this->model_str_ = model_str; }
 
 void ST7789V::write_display_data() {
-  uint16_t x1 = this->offset_height_;
+  uint16_t x1 = this->offset_width_;
   uint16_t x2 = x1 + get_width_internal() - 1;
-  uint16_t y1 = this->offset_width_;
+  uint16_t y1 = this->offset_height_;
   uint16_t y2 = y1 + get_height_internal() - 1;
 
   if (this->no_disp_buffer_ ) {
@@ -206,11 +218,16 @@ void ST7789V::write_display_data() {
   if (this->eightbitcolor_) {
     uint8_t temp_buffer[TEMP_BUFFER_SIZE];
     size_t temp_index = 0;
-    for (int line = 0; line < this->get_buffer_length_(); line = line + this->get_width_internal()) {
+    for (int line = 0; line < (int) this->get_buffer_length_(); line = line + this->get_width_internal()) {
       for (int index = 0; index < this->get_width_internal(); ++index) {
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
+        auto color = display::ColorUtil::color_to_565(display::ColorUtil::to_color(
+            this->buffer_[index + line], display::ColorBitness::COLOR_BITNESS_332, true));
+#else
         auto color = display::ColorUtil::color_to_565(
             display::ColorUtil::to_color(this->buffer_[index + line], display::ColorOrder::COLOR_ORDER_RGB,
                                          display::ColorBitness::COLOR_BITNESS_332, true));
+#endif
         temp_buffer[temp_index++] = (uint8_t) (color >> 8);
         temp_buffer[temp_index++] = (uint8_t) color;
         if (temp_index == TEMP_BUFFER_SIZE) {
@@ -275,16 +292,21 @@ void ST7789V::write_addr_(uint16_t addr1, uint16_t addr2) {
   this->write_array(byte, 4);
 }
 
-void ST7789V::write_color_(uint16_t color, uint16_t size) {
-  static uint8_t byte[1024];
-  int index = 0;
-  for (int i = 0; i < size; i++) {
-    byte[index++] = (color >> 8) & 0xFF;
-    byte[index++] = color & 0xFF;
+void ST7789V::write_color_(uint16_t color, uint32_t size) {
+  uint8_t chunk[TEMP_BUFFER_SIZE];
+  const uint32_t chunk_pixels = TEMP_BUFFER_SIZE / 2;
+  const uint32_t fill = std::min(size, chunk_pixels);
+  for (uint32_t i = 0; i < fill; i++) {
+    chunk[i * 2] = (color >> 8) & 0xFF;
+    chunk[i * 2 + 1] = color & 0xFF;
   }
 
   this->dc_pin_->digital_write(true);
-  return write_array(byte, size * 2);
+  while (size > 0) {
+    const uint32_t batch = std::min(size, chunk_pixels);
+    this->write_array(chunk, batch * 2);
+    size -= batch;
+  }
 }
 
 size_t ST7789V::get_buffer_length_() {
@@ -305,28 +327,29 @@ void ST7789V::draw_filled_rect_(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t 
   this->dc_pin_->digital_write(false);
   this->write_byte(ST7789_CASET);  // set column(x) address
   this->dc_pin_->digital_write(true);
-  this->write_addr_(x1, x2);
+  this->write_addr_(x1 + this->offset_width_, x2 + this->offset_width_);
 
   this->dc_pin_->digital_write(false);
   this->write_byte(ST7789_RASET);  // set Page(y) address
   this->dc_pin_->digital_write(true);
-  this->write_addr_(y1, y2);
+  this->write_addr_(y1 + this->offset_height_, y2 + this->offset_height_);
   this->dc_pin_->digital_write(false);
   this->write_byte(ST7789_RAMWR);  // begin a write to memory
   this->dc_pin_->digital_write(true);
-  for (int i = x1; i <= x2; i++) {
-    uint16_t size = y2 - y1 + 1;
-    this->write_color_(color, size);
-  }
+  this->write_color_(color, uint32_t(x2 - x1 + 1) * uint32_t(y2 - y1 + 1));
   this->disable();
 }
 
-void ST7789V::fill_rect_fast(uint16_t x, uint16_t y, uint16_t w, uint16_t h, Color color) {
-  if (w == 0 || h == 0) return;
-  uint16_t x2 = x + w - 1;
-  uint16_t y2 = y + h - 1;
-  auto c565 = display::ColorUtil::color_to_565(color);
-  this->draw_filled_rect_(x, y, x2, y2, c565);
+void ST7789V::fill_rect_fast(int x, int y, int w, int h, Color color) {
+  if (w <= 0 || h <= 0)
+    return;
+  const int x1 = std::max(x, 0);
+  const int y1 = std::max(y, 0);
+  const int x2 = std::min(x + w, this->get_width_internal()) - 1;
+  const int y2 = std::min(y + h, this->get_height_internal()) - 1;
+  if (x1 > x2 || y1 > y2)
+    return;
+  this->draw_filled_rect_(x1, y1, x2, y2, display::ColorUtil::color_to_565(color));
 }
 
 void HOT ST7789V::draw_absolute_pixel_internal(int x, int y, Color color) {
@@ -338,11 +361,11 @@ void HOT ST7789V::draw_absolute_pixel_internal(int x, int y, Color color) {
       this->dc_pin_->digital_write(false);
       this->write_byte(ST7789_CASET);  // set column(x) address
       this->dc_pin_->digital_write(true);
-      this->write_addr_(x, x);
+      this->write_addr_(x + this->offset_width_, x + this->offset_width_);
       this->dc_pin_->digital_write(false);
       this->write_byte(ST7789_RASET);  // set Page(y) address
       this->dc_pin_->digital_write(true);
-      this->write_addr_(y, y);
+      this->write_addr_(y + this->offset_height_, y + this->offset_height_);
       this->dc_pin_->digital_write(false);
       this->write_byte(ST7789_RAMWR);  // begin a write to memory
       this->dc_pin_->digital_write(true);
@@ -350,7 +373,7 @@ void HOT ST7789V::draw_absolute_pixel_internal(int x, int y, Color color) {
       this->write_byte((color565>>8)&0xff);
       this->write_byte(color565&0xff);
       this->disable();
-  } else {
+  } else if (this->buffer_ != nullptr) {
     if (this->eightbitcolor_) {
       auto color332 = display::ColorUtil::color_to_332(color);
       uint32_t pos = (x + y * this->get_width_internal());

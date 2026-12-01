@@ -136,7 +136,8 @@ class ST7789V : public display::DisplayBuffer,
   void dump_config() override;
   float get_setup_priority() const override;
   void update() override;
-  void fill_rect_fast(uint16_t x, uint16_t y, uint16_t w, uint16_t h, Color color);
+  // Fills a rectangle directly on the panel, clipped to the display. Coordinates are unrotated.
+  void fill_rect_fast(int x, int y, int w, int h, Color color);
 
   void write_display_data();
 
@@ -162,7 +163,7 @@ class ST7789V : public display::DisplayBuffer,
   void write_command_(uint8_t value);
   void write_data_(uint8_t value);
   void write_addr_(uint16_t addr1, uint16_t addr2);
-  void write_color_(uint16_t color, uint16_t size);
+  void write_color_(uint16_t color, uint32_t size);
 
   int get_height_internal() override { return this->height_; }
   int get_width_internal() override { return this->width_; }
