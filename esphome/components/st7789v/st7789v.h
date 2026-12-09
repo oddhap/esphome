@@ -129,6 +129,10 @@ class ST7789V : public display::DisplayBuffer,
   void set_offset_height(uint32_t offset_height) { this->offset_height_ = offset_height; }
   void set_offset_width(uint16_t offset_width) { this->offset_width_ = offset_width; }
   void set_no_disp_buffer(bool no_disp_buffer) { this->no_disp_buffer_ = no_disp_buffer; }
+  // Selects one of the panel's built-in gamma curves: 1 = 2.2 (reset default), 2 = 1.8, 3 = 2.5, 4 = 1.0.
+  // Can be changed while running; 0 leaves the panel's default.
+  void set_gamma_curve(uint8_t curve);
+  uint8_t get_gamma_curve() const { return this->gamma_curve_; }
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
@@ -157,6 +161,9 @@ class ST7789V : public display::DisplayBuffer,
   uint16_t width_{0};
   uint16_t offset_height_{0};
   uint16_t offset_width_{0};
+  uint8_t gamma_curve_{0};
+  bool initialized_{false};
+  void write_gamma_curve_();
 
   void init_reset_();
   void backlight_(bool onoff);

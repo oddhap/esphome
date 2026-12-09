@@ -120,6 +120,8 @@ void ST7789V::setup() {
 
   this->write_command_(ST7789_INVON);
 
+  this->write_gamma_curve_();
+
   // Clear display - ensures we do not see garbage at power-on
   this->draw_filled_rect_(0, 0, this->get_width_internal() - 1, this->get_height_internal() - 1, 0x0000);
 
@@ -129,6 +131,7 @@ void ST7789V::setup() {
   delay(120);                           // NOLINT
 
   backlight_(true);
+  this->initialized_ = true;
 
 
 
@@ -186,6 +189,21 @@ void ST7789V::update() {
 
 
 
+
+void ST7789V::set_gamma_curve(uint8_t curve) {
+  if (curve < 1 || curve > 4)
+    return;
+  this->gamma_curve_ = curve;
+  if (this->initialized_)  // otherwise setup() sends it
+    this->write_gamma_curve_();
+}
+
+void ST7789V::write_gamma_curve_() {
+  if (this->gamma_curve_ == 0)
+    return;
+  this->write_command_(ST7789_GAMSET);
+  this->write_data_(1 << (this->gamma_curve_ - 1));
+}
 
 void ST7789V::set_model_str(const char *model_str) { this->model_str_ = model_str; }
 

@@ -21,6 +21,7 @@ CONF_EIGHTBITCOLOR = "eightbitcolor"
 CONF_OFFSET_HEIGHT = "offset_height"
 CONF_OFFSET_WIDTH = "offset_width"
 CONF_NO_DISP_BUFFER = "no_disp_buffer"
+CONF_GAMMA_CURVE = "gamma_curve"
 
 CODEOWNERS = ["@kbx81"]
 
@@ -146,6 +147,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_POWER_SUPPLY): cv.use_id(power_supply.PowerSupply),
             cv.Optional(CONF_EIGHTBITCOLOR, default=False): cv.boolean,
             cv.Optional(CONF_NO_DISP_BUFFER, default=False): cv.boolean,
+            cv.Optional(CONF_GAMMA_CURVE): cv.int_range(min=1, max=4),
             cv.Optional(CONF_HEIGHT): cv.int_,
             cv.Optional(CONF_WIDTH): cv.int_,
             cv.Optional(CONF_OFFSET_HEIGHT): cv.int_,
@@ -193,3 +195,6 @@ async def to_code(config):
         cg.add(var.set_power_supply(ps))
 
     cg.add(var.set_no_disp_buffer(config[CONF_NO_DISP_BUFFER]))
+
+    if CONF_GAMMA_CURVE in config:
+        cg.add(var.set_gamma_curve(config[CONF_GAMMA_CURVE]))
